@@ -5,10 +5,9 @@ name: TRMNL calendar tick
 # This sends one tiny value ("tk", the Melbourne date and hour) with deep_merge, which keeps everything
 # the PC sent. So the screens move on at midnight, and the hourly strip's "now" moves, even with the PC off.
 #
-# Needs three repository secrets (Settings > Secrets and variables > Actions):
-#   TRMNL_WEEK_WEBHOOK    the Webhook URL of the "Calendar 7 Day" plugin
-#   TRMNL_MONTH_WEBHOOK   the Webhook URL of the "Calendar 28 Day" plugin
-#   TRMNL_AGENDA_WEBHOOK  the Webhook URL of the "Calendar Day + Week" plugin
+# Needs one repository secret (Settings > Secrets and variables > Actions):
+#   TRMNL_WEBHOOKS   the Webhook URL of each screen's plugin, one per line
+# The TRMNL console keeps it up to date when a frame's Webhook URL is saved or a frame is deleted.
 
 on:
   schedule:
@@ -21,15 +20,19 @@ jobs:
     steps:
       - name: Nudge the calendar screens
         env:
-          WEEK: ${{ secrets.TRMNL_WEEK_WEBHOOK }}
-          MONTH: ${{ secrets.TRMNL_MONTH_WEBHOOK }}
-          AGENDA: ${{ secrets.TRMNL_AGENDA_WEBHOOK }}
+          WEBHOOKS: ${{ secrets.TRMNL_WEBHOOKS }}
         run: |
           tick=$(TZ=Australia/Melbourne date +%Y-%m-%dT%H)
           body="{\"merge_variables\":{\"tk\":\"$tick\"},\"merge_strategy\":\"deep_merge\"}"
-          for name in WEEK MONTH AGENDA; do
-            url="${!name}"
-            if [ -z "$url" ]; then echo "$name webhook secret is missing"; exit 1; fi
-            curl -fsS -X POST -H "Content-Type: application/json" -d "$body" "$url" >/dev/null
-            echo "$name nudged ($tick)"
-          done
+          if [ -z "$WEBHOOKS" ]; then echo "The TRMNL_WEBHOOKS secret is missing"; exit 1; fi
+          n=0; failed=0
+          while read -r url; do
+            [ -n "$url" ] || continue
+            n=$((n+1))
+            if curl -fsS -X POST -H "Content-Type: application/json" -d "$body" "$url" >/dev/null; then
+              echo "Screen $n nudged ($tick)"
+            else
+              echo "Screen $n failed"; failed=1   # keep going: one bad screen must not stop the rest
+            fi
+          done <<< "$WEBHOOKS"
+          exit $failed
